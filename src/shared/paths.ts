@@ -86,16 +86,70 @@ export function mdBaseName(tweet: Pick<TweetLite, 'id' | 'createdAt' | 'text'>):
 }
 
 /**
- * md 文件名。第一段话撞车时补推文 ID —— 推文 ID 全局唯一，所以补完一定不冲突。
+ * 内容分类。扩展里没有模型可用，只能靠本地关键词命中推文正文。
+ * 数组顺序即优先级：一条推文同时命中多个分类时，归入靠前的那个。
+ */
+export const CATEGORIES = ['敦煌', '帕米尔', '瓦罕', '乐器', '演奏', '书信', '数学'] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+/** 拉丁关键词一律小写，匹配时整体转小写。中文关键词取具体词，避免单字误伤（如「信」「阮」「笛」）。 */
+const CATEGORY_KEYWORDS: Record<Category, readonly string[]> = {
+  敦煌: [
+    '敦煌', '莫高窟', '千佛洞', '鸣沙山', '月牙泉', '藏经洞', '敦煌学', '敦煌研究院',
+    'dunhuang', 'mogao',
+  ],
+  帕米尔: [
+    '帕米尔', '帕米爾', '葱岭', '慕士塔格', '喀喇昆仑', '喀喇崑崙', '红其拉甫', '塔什库尔干',
+    'pamir', 'muztagh', 'karakoram',
+  ],
+  瓦罕: ['瓦罕', '瓦汗', '瓦罕走廊', 'wakhan'],
+  乐器: [
+    '乐器', '琵琶', '古琴', '古筝', '二胡', '马头琴', '冬不拉', '热瓦普', '都塔尔', '艾捷克',
+    '萨塔尔', '弹拨尔', '箜篌', '唢呐', '洞箫', '长笛', '竹笛', '羌笛', '笛子', '扬琴', '手鼓',
+    '达甫', '三弦', '中阮', '钢琴', '小提琴', '大提琴', '吉他', '竖琴', '乌德琴', 'instrument',
+  ],
+  演奏: [
+    '演奏', '弹奏', '独奏', '合奏', '齐奏', '重奏', '吹奏', '弹唱', '木卡姆', '音乐会', '演唱会',
+    '交响', '乐队', 'recital', 'concert', 'performance',
+  ],
+  书信: [
+    '书信', '信札', '信笺', '信函', '信件', '手札', '尺牍', '尺牘', '家书', '书简', '来函',
+    '回函', '一封信', 'letter', 'letters', 'correspondence',
+  ],
+  // 「几何」「积分」「证明」「方程」这些单独用会误伤（人生几何、会员积分、事实证明、方程式赛车），
+  // 所以只收带限定词的写法；数学家名字倒是干净的高置信词。
+  数学: [
+    '数学', '数论', '拓扑', '代数', '几何学', '平面几何', '立体几何', '解析几何', '微分几何',
+    '代数几何', '微积分', '导数', '矩阵', '向量', '定理', '猜想', '素数', '质数', '不等式',
+    '组合数学', '图论', '群论', '范畴论', '集合论', '概率论', '数理统计', '分形', '数学归纳法',
+    '反证法', '欧拉', '黎曼', '哥德尔', '希尔伯特', '庞加莱', '拉马努金',
+    'math', 'maths', 'mathematics', 'theorem', 'conjecture', 'topology', 'algebra', 'geometry',
+    'calculus', 'euler', 'riemann', 'gauss', 'ramanujan', 'hilbert', 'poincare', 'godel', 'leibniz',
+  ],
+};
+
+/** 命中的分类；一个都不命中返回 null，调用方不加前缀。 */
+export function classify(text: string): Category | null {
+  const hay = text.toLowerCase();
+  for (const category of CATEGORIES) {
+    if (CATEGORY_KEYWORDS[category].some((kw) => hay.includes(kw))) return category;
+  }
+  return null;
+}
+
+/**
+ * md 文件名：`{分类}-{正文第一段话}.md`，没命中分类就是 `{正文第一段话}.md`。
+ * 撞车时补推文 ID —— 推文 ID 全局唯一，所以补完一定不冲突。
  * `taken` 是本次运行已占用的文件名集合，调用方负责维护。
  */
 export function mdFileName(
   tweet: Pick<TweetLite, 'id' | 'createdAt' | 'text'>,
   taken: ReadonlySet<string>,
 ): string {
-  const base = mdBaseName(tweet);
-  const first = `${base}.md`;
-  return taken.has(first) ? `${base}_${tweet.id}.md` : first;
+  const category = classify(tweet.text);
+  const stem = category ? `${category}-${mdBaseName(tweet)}` : mdBaseName(tweet);
+  const first = `${stem}.md`;
+  return taken.has(first) ? `${stem}_${tweet.id}.md` : first;
 }
 
 /** assets/ 下的文件名：推文 ID + 序号 + 扩展名。共用目录，必须带 ID 前缀。 */
