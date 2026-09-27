@@ -1,3 +1,4 @@
+import type { SiteId } from './sites';
 import type { InboxRecord, LedgerRecord, TweetLite } from './types';
 
 /**
@@ -168,6 +169,15 @@ const KV_ROOT_HANDLE = 'rootHandle';
 const KV_LAST_CONSUMED_SEQ = 'lastConsumedSeq';
 const KV_ACTIVE_RUN_ID = 'activeRunId';
 
+/**
+ * 消费游标按站点分键。两站的批次共用同一条 seq 序列，
+ * 若共用一个游标，A 站推进会把 B 站还没消费的批次跳过去 —— 直接丢批。
+ * X 沿用原键名，老数据（游标值）不作废。
+ */
+function cursorKey(site: SiteId): string {
+  return site === 'x' ? KV_LAST_CONSUMED_SEQ : `${KV_LAST_CONSUMED_SEQ}:${site}`;
+}
+
 export const kv = {
   getRootHandle(): Promise<FileSystemDirectoryHandle | undefined> {
     return kvGet<FileSystemDirectoryHandle>(KV_ROOT_HANDLE);
@@ -178,11 +188,11 @@ export const kv = {
   clearRootHandle(): Promise<void> {
     return kvSet(KV_ROOT_HANDLE, undefined);
   },
-  getLastConsumedSeq(): Promise<number> {
-    return kvGet<number>(KV_LAST_CONSUMED_SEQ).then((v) => v ?? 0);
+  getLastConsumedSeq(site: SiteId = 'x'): Promise<number> {
+    return kvGet<number>(cursorKey(site)).then((v) => v ?? 0);
   },
-  setLastConsumedSeq(seq: number): Promise<void> {
-    return kvSet(KV_LAST_CONSUMED_SEQ, seq);
+  setLastConsumedSeq(seq: number, site: SiteId = 'x'): Promise<void> {
+    return kvSet(cursorKey(site), seq);
   },
   getActiveRunId(): Promise<string | undefined> {
     return kvGet<string>(KV_ACTIVE_RUN_ID);

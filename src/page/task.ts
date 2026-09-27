@@ -9,13 +9,19 @@ import {
   ASSETS_DIR,
   BEE_DIR,
   LEDGER_FILE,
-  LIKES_PAGE_PATH,
   REPORT_FILE,
   SKIP_FILE,
   UNPARSED_FILE,
   humanBytes,
   mdFileName,
 } from '../shared/paths';
+import {
+  SITES,
+  bareId,
+  ledgerKey,
+  siteOf,
+  type SiteId,
+} from '../shared/sites';
 import type {
   InboxRecord,
   LedgerRecord,
@@ -35,6 +41,7 @@ import {
   getRecord,
   recordDownload,
   recordUnlike,
+  recordsOfSite,
   resetForRetry,
   unlikeCandidates,
 } from './ledger';
@@ -61,6 +68,14 @@ const PROBE_EVERY_TWEETS = 20;
 const PROBE_EVERY_MS = 30_000;
 
 const state: TaskState = { scan: 'idle', download: 'idle', unlike: 'idle' };
+
+/**
+ * 当前来源。同一个面板一次只跑一个站的任务，切站等于换一整套计数、账本视图与队列游标。
+ * 所有「按来源取数」的地方都必须用它，不能再用全局的 allRecords()。
+ */
+let currentSite: SiteId = 'x';
+/** 取消点赞阶段锁定的来源：结果消息回来时可能已经不在那一刻的 currentSite 上了。 */
+let unlikeSite: SiteId = 'x';
 
 let runId = newRunId();
 const startedAt = nowIso();
@@ -230,11 +245,29 @@ async function sendCmd(
 
 /** 自检快照格式化。判断不了的时候先把事实打出来，不要猜。 */
 function formatDiag(d: Record<string, unknown>): string {
+  const parts = [
+    `在点赞页=${d.onLikesPage ? '是' : '否'}`,
+    `注入脚本=${d.mainWorldReady ? '已就绪' : '未就绪'}/${d.tapAcked ? '已确认' : '无回执'}`,
+    `缓冲 ${d.buffered ?? 0} 页`,
+  ];
+  // 两站的观测字段不同：X 数 GraphQL，微博数列表响应
+  if (typeof d.seenGraphql === 'number') {
+    parts.push(`页面已发 GraphQL ${d.seenGraphql} 个（Likes ${d.seenLikes ?? 0} 个）`);
+  }
+  if (typeof d.seenListResponses === 'number') {
+    parts.push(`页面已发列表响应 ${d.seenListResponses} 个`);
+  }
+  return parts.join('，');
+}
+
+/** 扫描 / 下载 / 取消点赞任一阶段在跑时，不允许切换来源。 */
+function isBusy(): boolean {
   return (
-    `在点赞页=${d.onLikesPage ? '是' : '否'}` +
-    `，注入脚本=${d.mainWorldReady ? '已就绪' : '未就绪'}/${d.tapAcked ? '已确认' : '无回执'}` +
-    `，缓冲 ${d.buffered ?? 0} 页` +
-    `，页面已发 GraphQL ${d.seenGraphql ?? 0} 个（Likes ${d.seenLikes ?? 0} 个）`
+    state.scan === 'scanning' ||
+    state.scan === 'paused' ||
+    state.download === 'running' ||
+    state.download === 'paused' ||
+    state.unlike === 'running'
   );
 }
 
@@ -242,15 +275,12 @@ function formatDiag(d: Record<string, unknown>): string {
  * 找到点赞页标签并把它切到前台 —— 虚拟滚动只在可见标签页里渲染新条目，
  * 页面被切到后台就不会继续加载，扫不到东西。
  */
-async function ensureLikesTab(): Promise<chrome.tabs.Tab | null> {
-  const patterns = [
-    `https://x.com${LIKES_PAGE_PATH}*`,
-    `https://twitter.com${LIKES_PAGE_PATH}*`,
-  ];
+async function ensureLikesTab(site: SiteId): Promise<chrome.tabs.Tab | null> {
+  const def = SITES[site];
 
   let tab: chrome.tabs.Tab | undefined;
   try {
-    const tabs = await chrome.tabs.query({ url: patterns });
+    const tabs = await chrome.tabs.query({ url: def.tabPatterns });
     tab = tabs.find((t) => typeof t.id === 'number');
   } catch {
     /* 查询失败时走下面的兜底 */
@@ -259,9 +289,7 @@ async function ensureLikesTab(): Promise<chrome.tabs.Tab | null> {
   if (!tab) {
     try {
       const all = await chrome.tabs.query({});
-      tab = all.find(
-        (t) => typeof t.id === 'number' && (t.url ?? '').includes(LIKES_PAGE_PATH),
-      );
+      tab = all.find((t) => typeof t.id === 'number' && def.isLikePage(t.url ?? ''));
     } catch {
       /* ignore */
     }
@@ -289,9 +317,12 @@ async function startScan(): Promise<void> {
     return;
   }
 
-  const tab = await ensureLikesTab();
+  const site = currentSite;
+  const hint = SITES[site].likesPageHint;
+
+  const tab = await ensureLikesTab(site);
   if (!tab || typeof tab.id !== 'number') {
-    failClick(`请先在浏览器中打开 https://x.com${LIKES_PAGE_PATH} 再开始扫描`);
+    failClick(`请先在浏览器中打开 ${hint} 再开始扫描`);
     return;
   }
 
@@ -299,7 +330,7 @@ async function startScan(): Promise<void> {
   runId = newRunId();
   await kv.setActiveRunId(runId);
   knownIds.clear();
-  for (const rec of await allRecords()) knownIds.add(rec.tweetId);
+  for (const rec of recordsOfSite(await allRecords(), site)) knownIds.add(rec.tweetId);
 
   state.scan = 'scanning';
   scanSeen = 0;
@@ -308,7 +339,7 @@ async function startScan(): Promise<void> {
   lastScanEventAt = Date.now();
   renderScanUi();
   render();
-  ui.log(`开始扫描（run ${runId}）`);
+  ui.log(`开始扫描（来源 ${SITES[site].label}，run ${runId}）`);
 
   const d = await sendCmd(tab.id, 'scan_start');
 
@@ -316,7 +347,7 @@ async function startScan(): Promise<void> {
   if (!d) {
     state.scan = 'idle';
     render();
-    failClick(`内容脚本无响应。请在 https://x.com${LIKES_PAGE_PATH} 上刷新页面后重试`);
+    failClick(`内容脚本无响应。请在 ${hint} 上刷新页面后重试`);
     return;
   }
 
@@ -368,7 +399,9 @@ async function processTweet(tweet: TweetLite, batchRunId: string): Promise<void>
   }
   if (!(await maybeProbe(binding))) return;
 
-  const prev = await getRecord(tweet.id);
+  const site = siteOf(tweet.site);
+  const key = ledgerKey(site, tweet.id);
+  const prev = await getRecord(key);
 
   // 重做时这两个会被改写成「重置后」的状态，否则账本计数会重复扣减
   let before: LedgerState | null = prev?.state ?? null;
@@ -437,7 +470,7 @@ async function processTweet(tweet: TweetLite, batchRunId: string): Promise<void>
   mdNames.add(mdName);
 
   const mediaCount = outcome.entries.filter((e) => e.kind !== 'poster').length;
-  await recordDownload(tweet.id, batchRunId, {
+  await recordDownload(key, batchRunId, {
     state: nextState,
     mdName,
     mediaCount,
@@ -450,7 +483,7 @@ async function processTweet(tweet: TweetLite, batchRunId: string): Promise<void>
 
   skipList.push(...outcome.skipped);
   transition(before, nextState, bytesBefore, outcome.bytes);
-  knownIds.add(tweet.id);
+  knownIds.add(key);
 
   if (nextState === 'done') {
     ui.log(`✓ ${mdName} 完成（${outcome.entries.length} 个文件，${humanBytes(outcome.bytes)}）`, 'ok');
@@ -472,9 +505,10 @@ async function consumeBatch(batch: InboxRecord): Promise<void> {
   for (const tweet of batch.tweets) {
     if (!downloadRunning) return;
 
-    if (capturedIds.has(tweet.id)) continue;
-    capturedIds.add(tweet.id);
-    if (!knownIds.has(tweet.id)) freshCount++;
+    const key = ledgerKey(siteOf(tweet.site), tweet.id);
+    if (capturedIds.has(key)) continue;
+    capturedIds.add(key);
+    if (!knownIds.has(key)) freshCount++;
     renderScanUi();
 
     await processTweet(tweet, batch.runId);
@@ -490,13 +524,14 @@ async function runDownloadLoop(): Promise<void> {
     return;
   }
 
+  const site = currentSite;
   downloadRunning = true;
   downloadPaused = false;
   state.download = 'running';
   render();
-  ui.log('开始下载与写盘');
+  ui.log(`开始下载与写盘（来源 ${SITES[site].label}）`);
 
-  // 文件名去重要用账本里已有的名字，把历史记录一并算进来。
+  // 文件名去重要用账本里已有的名字：X 与微博混放在同一个目录，两个站的 md 也不能撞名。
   mdNames.clear();
   for (const rec of await allRecords()) {
     if (rec.mdName) mdNames.add(rec.mdName);
@@ -521,7 +556,10 @@ async function runDownloadLoop(): Promise<void> {
         continue;
       }
 
-      if (batches.length === 0) {
+      // 两站的批次共用一条 seq 序列，只消费本站的；其余站点的批次由它自己的游标去取。
+      const mine = batches.filter((b) => siteOf(b.site) === site);
+
+      if (mine.length === 0) {
         idle++;
         const scanSettled = state.scan === 'caught_up' || state.scan === 'stopped';
         if (scanSettled && idle >= IDLE_ROUNDS_TO_STOP) {
@@ -533,6 +571,7 @@ async function runDownloadLoop(): Promise<void> {
           }
           break;
         }
+        // 别的站点的批次不推进本站游标：本站游标只跟着本站批次走。
         await sleep(1000);
         continue;
       }
@@ -540,14 +579,20 @@ async function runDownloadLoop(): Promise<void> {
       idle = 0;
       processedAny = true;
 
+      // 先处理本站批次，再把游标推到本站最后一条批次的 seq ——
+      // 中途失败时这一批会重放，账本负责去重。
       for (const batch of batches) {
         if (!downloadRunning) break;
-        await consumeBatch(batch);
-        if (state.blockedReason) break;
-        // 整批处理完才推进游标：中途失败时这一批会重放，账本负责去重
-        if (batch.seq !== undefined) {
-          cursor = batch.seq;
-          await kv.setLastConsumedSeq(cursor);
+        const seq = batch.seq;
+
+        if (siteOf(batch.site) === site) {
+          await consumeBatch(batch);
+          if (state.blockedReason) break;
+        }
+
+        if (seq !== undefined && seq > cursor) {
+          cursor = seq;
+          await kv.setLastConsumedSeq(cursor, site);
         }
       }
     }
@@ -587,21 +632,27 @@ async function startUnlike(dryRun: boolean): Promise<void> {
     return;
   }
 
-  const candidates = unlikeCandidates(await allRecords());
+  const site = currentSite;
+  const hint = SITES[site].likesPageHint;
+
+  // 只取消本站、且下载成功的项；另一站的损失不在这里处理。
+  const candidates = unlikeCandidates(recordsOfSite(await allRecords(), site));
   if (candidates.length === 0) {
-    failClick('没有可取消的推文（只取消下载成功的，且最多尝试 2 次）');
+    failClick(`没有可取消的${SITES[site].label}推文（只取消下载成功的，且最多尝试 2 次）`);
     return;
   }
 
-  const tab = await ensureLikesTab();
+  const tab = await ensureLikesTab(site);
   if (!tab || typeof tab.id !== 'number') {
-    failClick(`请先在浏览器中打开 https://x.com${LIKES_PAGE_PATH} 再取消点赞`);
+    failClick(`请先在浏览器中打开 ${hint} 再取消点赞`);
     return;
   }
 
-  const allowlist = candidates.map((r: LedgerRecord) => r.tweetId);
+  // 内容脚本面对的是站点内的裸 id（DOM / 接口里都是它），账本主键的 wb: 前缀由这里剥掉。
+  const allowlist = candidates.map((r: LedgerRecord) => bareId(r.tweetId));
   const budget = Math.min(UNLIKE_BUDGET, allowlist.length);
 
+  unlikeSite = site;
   unlikeRunning = true;
   state.unlike = 'running';
 
@@ -640,7 +691,7 @@ async function handleUnlikeResult(msg: {
   ok: boolean;
   reason?: string;
 }): Promise<void> {
-  await recordUnlike(msg.tweetId, msg.ok, msg.reason);
+  await recordUnlike(ledgerKey(unlikeSite, msg.tweetId), msg.ok, msg.reason);
   ui.log(
     msg.ok ? `已取消 ${msg.tweetId}` : `取消失败 ${msg.tweetId}：${msg.reason ?? '未知原因'}`,
     msg.ok ? 'ok' : 'warn',
@@ -789,7 +840,7 @@ async function restoreOnLoad(): Promise<void> {
 }
 
 async function loadCounters(): Promise<void> {
-  const all = await allRecords();
+  const all = recordsOfSite(await allRecords(), currentSite);
   dlTotal = 0;
   dlBytes = 0;
   dlState.pending = 0;
@@ -810,6 +861,45 @@ async function loadCounters(): Promise<void> {
 
   ui.renderUnlike(unlikeCounters);
   renderDownloadUi();
+}
+
+/**
+ * 切换来源。两站的任务互斥（在跑时按钮已置灰，这里再兜一层），
+ * 换站等于换一整套：阶段状态、内存计数、账本视图、队列游标全部重新装载。
+ */
+async function switchSite(site: SiteId): Promise<void> {
+  if (site === currentSite) return;
+  if (isBusy()) {
+    ui.log('当前有任务在跑，先结束或中止后再切换来源', 'warn');
+    return;
+  }
+
+  currentSite = site;
+  capturedIds.clear();
+  knownIds.clear();
+  freshCount = 0;
+  rawResponses = 0;
+  rateLimitHits = 0;
+  scanSeen = 0;
+  scanFresh = 0;
+  lastScanLogAt = 0;
+  lastScanEventAt = 0;
+  sinceProbe = 0;
+  lastProbeAt = 0;
+  likesTabId = null;
+  state.scan = 'idle';
+  state.download = 'idle';
+  state.unlike = 'idle';
+
+  ui.renderSite(site);
+  ui.setSiteHint(`点赞页：${SITES[site].likesPageHint}`);
+  renderScanUi();
+  render();
+  ui.log(`已切换到${SITES[site].label}（账本与队列游标按来源独立）`);
+
+  cursor = await kv.getLastConsumedSeq(site);
+  await loadCounters();
+  ui.log(`已消费队列游标 seq=${cursor}，${SITES[site].label}账本 ${dlTotal} 条`);
 }
 
 function handlePageEvent(msg: Extract<RuntimeMsg, { kind: 'BEE_PAGE_EVENT' }>): void {
@@ -849,6 +939,18 @@ function handlePageEvent(msg: Extract<RuntimeMsg, { kind: 'BEE_PAGE_EVENT' }>): 
       const total = Math.max(capturedIds.size, scanSeen);
       ui.log(`扫描结束，共捕获 ${total} 条（新增 ${freshCount}）`, 'ok');
       ui.toast(`扫描完成：共捕获 ${total} 条，新增 ${freshCount} 条`, 'ok');
+      // 微博长文：展开了多少条 / 还有多少条没取到全文（没取到的会在 md 里带截断 warning）。
+      // longCandidates=0 说明「截断压根没被识别出来」，问题在解析层而不在展开层。
+      if (typeof data.longCandidates === 'number' && data.longCandidates > 0) {
+        ui.log(
+          `长文判定 ${data.longCandidates} 条：展开成功 ${data.longExpanded ?? 0}，` +
+            `没找到展开按钮 ${data.longNoButton ?? 0}，仍未取到全文 ${data.longStillTruncated ?? 0}，` +
+            `接口 id 对不上 ${data.longIdMismatch ?? 0}`,
+        );
+      }
+      if (typeof data.longStillTruncated === 'number' && data.longStillTruncated > 0) {
+        ui.log(`仍有 ${data.longStillTruncated} 条长文没取到全文，md 里会带截断提醒`, 'warn');
+      }
       if (Array.isArray(data.unparsed)) unparsed.push(...data.unparsed);
       break;
     }
@@ -937,6 +1039,9 @@ async function handleRuntimeMessage(message: unknown): Promise<void> {
 }
 
 function bindButtons(): void {
+  ui.el.btnSiteX.addEventListener('click', () => void switchSite('x'));
+  ui.el.btnSiteWeibo.addEventListener('click', () => void switchSite('weibo'));
+
   ui.el.btnPick.addEventListener('click', () => void onPick());
   ui.el.btnReauth.addEventListener('click', () => void onReauth());
   ui.el.btnAbort.addEventListener('click', onAbort);
@@ -965,6 +1070,8 @@ function bindButtons(): void {
 }
 
 async function init(): Promise<void> {
+  ui.renderSite(currentSite);
+  ui.setSiteHint(`点赞页：${SITES[currentSite].likesPageHint}`);
   render();
   ui.log('任务面板已就绪');
 
@@ -986,12 +1093,12 @@ async function init(): Promise<void> {
     ui.log('扫描超过 45 秒没有任何进度，已判定为中断（可重新点「开始扫描」）', 'warn');
   }, 10_000);
 
-  cursor = await kv.getLastConsumedSeq();
+  cursor = await kv.getLastConsumedSeq(currentSite);
   await restoreOnLoad();
   await loadCounters();
   render();
 
-  ui.log(`已消费队列游标 seq=${cursor}，账本 ${dlTotal} 条`);
+  ui.log(`已消费队列游标 seq=${cursor}，${SITES[currentSite].label}账本 ${dlTotal} 条`);
 }
 
 void init();

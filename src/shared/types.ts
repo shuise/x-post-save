@@ -1,6 +1,7 @@
 /**
  * 全局数据模型。内容脚本产出的 TweetLite 是后续所有环节（下载、写盘、取消点赞）的唯一输入。
  */
+import type { SiteId } from './sites';
 
 export type VideoVariant = { url: string; bitrate: number };
 
@@ -56,7 +57,10 @@ export type TweetLite = {
   retweetedFrom?: { handle: string; tweetId: string };
   quoted?: { tweetId: string; handle: string; text: string };
   media: MediaItem[];
+  /** 注意：这是「响应来源」，不是站点。站点看下面的 `site`。 */
   source: { pageKey: string; capturedAt: string };
+  /** 站点；缺省视为 'x'（X 的内容脚本不写这个字段）。 */
+  site?: SiteId;
 };
 
 /** done 的判定是「md 写成功」，而非「媒体下完了」。 */
@@ -87,6 +91,8 @@ export type InboxRecord = {
   tweets: TweetLite[];
   rawCount: number;
   receivedAt: string;
+  /** 站点；缺省视为 'x'。两站的批次共用一条 seq 序列，靠它分流。 */
+  site?: SiteId;
 };
 
 export type ScanPhaseState = 'idle' | 'scanning' | 'paused' | 'caught_up' | 'stopped';

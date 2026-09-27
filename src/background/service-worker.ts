@@ -137,6 +137,9 @@ async function handleContentMessage(msg: RuntimeMsg): Promise<{ ok: true }> {
         tweets: msg.tweets,
         rawCount: msg.rawCount,
         receivedAt: nowIso(),
+        // 站点由推文自己带着：微博内容脚本写 site: 'weibo'，X 的脚本不写（缺省即 x）。
+        // 任务页靠它把本站批次与另一站的批次分开，避免共用游标时互相跳过。
+        ...(msg.tweets[0]?.site ? { site: msg.tweets[0].site } : {}),
       });
       await notifyBadge('●', '#f2a413');
       break;

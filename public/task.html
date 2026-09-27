@@ -10,7 +10,7 @@
       <img src="icons/32.png" alt="" />
       <div>
         <h1>小蜜蜂</h1>
-        <p class="hint">X 点赞批量下载</p>
+        <p class="hint">X / 微博 点赞批量下载</p>
       </div>
       <div class="spacer"></div>
       <span class="badge" id="state-badge">空闲</span>
@@ -22,6 +22,20 @@
       <button class="btn btn--primary" id="btn-reauth">重新授权</button>
       <button class="btn btn--danger" id="btn-abort">中止</button>
     </div>
+
+    <section class="section">
+      <h2>来源</h2>
+      <div class="section__row">
+        <button class="btn btn--toggle is-on" id="btn-site-x">X</button>
+        <button class="btn btn--toggle" id="btn-site-weibo">微博</button>
+        <span class="hint" id="site-hint"></span>
+      </div>
+      <div class="section__row">
+        <p class="hint">
+          两个来源的账本、队列游标与阶段互不影响；同一时间只跑一个来源的任务，切换前请先结束当前任务。
+        </p>
+      </div>
+    </section>
 
     <section class="section">
       <h2>输出目录</h2>

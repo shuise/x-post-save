@@ -60,6 +60,18 @@ async function main() {
     }),
     build({
       ...shared,
+      entryPoints: [path.join(ROOT, 'src/content/weibo-main-world.ts')],
+      outfile: path.join(OUT, 'weibo-main-world.js'),
+      format: 'iife',
+    }),
+    build({
+      ...shared,
+      entryPoints: [path.join(ROOT, 'src/content/weibo-isolated.ts')],
+      outfile: path.join(OUT, 'weibo-isolated.js'),
+      format: 'iife',
+    }),
+    build({
+      ...shared,
       entryPoints: [path.join(ROOT, 'src/background/service-worker.ts')],
       outfile: path.join(OUT, 'background.js'),
       format: 'esm',

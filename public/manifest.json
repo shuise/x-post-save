@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "小蜜蜂",
   "version": "1.0.0",
-  "description": "一键批量下载 X 点赞推文及其图片、视频等媒体资源",
+  "description": "一键批量下载 X / 微博点赞内容及其图片、视频等媒体资源",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/16.png",
@@ -30,6 +30,10 @@
     "https://twitter.com/*",
     "https://pbs.twimg.com/*",
     "https://video.twimg.com/*",
+    "https://weibo.com/*",
+    "https://*.sinaimg.cn/*",
+    "https://*.weibocdn.com/*",
+    "https://video.weibo.com/*",
     "https://note-card-mauve.vercel.app/*",
     "https://pinyin-annotator.tjsky.net/*"
   ],
@@ -44,6 +48,20 @@
     {
       "matches": ["https://x.com/*", "https://twitter.com/*"],
       "js": ["isolated.js"],
+      "run_at": "document_idle",
+      "world": "ISOLATED",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://weibo.com/*"],
+      "js": ["weibo-main-world.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://weibo.com/*"],
+      "js": ["weibo-isolated.js"],
       "run_at": "document_idle",
       "world": "ISOLATED",
       "all_frames": false

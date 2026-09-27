@@ -1,4 +1,5 @@
 import { localIsoWithOffset } from '../shared/paths';
+import { postUrl, siteOf } from '../shared/sites';
 import type { LedgerState, RunStats, SkipEntry, TweetLite } from '../shared/types';
 import { nowIso } from '../shared/util';
 import type { MediaEntry } from './downloader';
@@ -39,10 +40,12 @@ export function renderIndexMd(
 ): string {
   const localCreated = localIsoWithOffset(tweet.createdAt);
   const mediaCount = entries.filter((e) => e.kind !== 'poster').length;
+  const site = siteOf(tweet.site);
 
   const front = [
     '---',
     `tweet_id: ${yq(tweet.id)}`,
+    `source: ${site}`,
     `url: ${yq(tweet.url)}`,
     `author: ${yq(`@${tweet.author.handle}`)}`,
     `author_name: ${yq(tweet.author.name)}`,
@@ -65,18 +68,22 @@ export function renderIndexMd(
     '',
   ];
 
-  const body: string[] = [
-    `# @${tweet.author.handle} · ${localCreated.replace('T', ' ').slice(0, 19)}`,
-    '',
-    tweet.text.trim() || '（无正文）',
-    '',
-  ];
+  const title =
+    site === 'weibo'
+      ? `# ${tweet.author.name}（@${tweet.author.handle}） · ${localCreated.replace('T', ' ').slice(0, 19)}`
+      : `# @${tweet.author.handle} · ${localCreated.replace('T', ' ').slice(0, 19)}`;
+
+  const body: string[] = [title, '', tweet.text.trim() || '（无正文）', ''];
 
   if (tweet.maybeTruncated) {
     body.push(
       '> [!warning] 正文可能被截断',
-      '> 这条推文的 `full_text` 以省略号结尾且没有 `note_tweet`，完整正文可能更长。',
-      '> 为避免额外消耗 X 的阅读额度，本工具不会为此单独拉取 TweetDetail。',
+      site === 'weibo'
+        ? '> 这条微博是长文（`isLongText`）但没有拿到 `longTextContent`，完整正文可能更长。'
+        : '> 这条推文的 `full_text` 以省略号结尾且没有 `note_tweet`，完整正文可能更长。',
+      site === 'weibo'
+        ? '> 本工具不为它单独拉取长文接口。'
+        : '> 为避免额外消耗 X 的阅读额度，本工具不会为此单独拉取 TweetDetail。',
       '',
     );
   }
@@ -85,7 +92,7 @@ export function renderIndexMd(
     body.push(
       '## 转推自',
       '',
-      `@${tweet.retweetedFrom.handle} · https://x.com/${tweet.retweetedFrom.handle}/status/${tweet.retweetedFrom.tweetId}`,
+      `@${tweet.retweetedFrom.handle} · ${postUrl(site, '', tweet.retweetedFrom.handle, tweet.retweetedFrom.tweetId)}`,
       '',
     );
   }
@@ -116,7 +123,7 @@ export function renderIndexMd(
     body.push(
       '## 引用',
       '',
-      `> @${tweet.quoted.handle} · https://x.com/${tweet.quoted.handle}/status/${tweet.quoted.tweetId}`,
+      `> @${tweet.quoted.handle} · ${postUrl(site, '', tweet.quoted.handle, tweet.quoted.tweetId)}`,
       '>',
       ...tweet.quoted.text
         .split('\n')

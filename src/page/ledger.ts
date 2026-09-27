@@ -1,4 +1,5 @@
 import { ledger as store } from '../shared/db';
+import { siteOfLedgerKey, type SiteId } from '../shared/sites';
 import type { LedgerRecord, LedgerState } from '../shared/types';
 import { nowIso } from '../shared/util';
 
@@ -34,6 +35,14 @@ export function getRecord(tweetId: string): Promise<LedgerRecord | undefined> {
 
 export function allRecords(): Promise<LedgerRecord[]> {
   return store.all();
+}
+
+/**
+ * 按站点筛账本。判据是主键前缀（见 sites.ts 的 ledgerKey）——
+ * 记录里不再单独存站点字段，避免「键」和「字段」两处真相不一致。
+ */
+export function recordsOfSite(all: LedgerRecord[], site: SiteId): LedgerRecord[] {
+  return all.filter((r) => siteOfLedgerKey(r.tweetId) === site);
 }
 
 export type DownloadPatch = {

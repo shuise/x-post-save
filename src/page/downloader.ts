@@ -1,4 +1,5 @@
 import { extFromUrl, mediaFileName, posterFileName } from '../shared/paths';
+import { assetId, siteOf } from '../shared/sites';
 import type { SkipEntry, TweetLite } from '../shared/types';
 import { errorMessage, sleep } from '../shared/util';
 import { writeResponse } from './fs';
@@ -148,8 +149,11 @@ async function downloadItem(
   assetsDir: FileSystemDirectoryHandle,
   onNotice?: (text: string) => void,
 ): Promise<ItemResult> {
+  // 附件名前缀跟着站点走：X 就是推文 ID（与改动前逐字一致），微博加 wb_ 前缀避免混放撞名。
+  const id = assetId(siteOf(tweet.site), tweet.id);
+
   if (item.kind === 'photo') {
-    const name = mediaFileName(tweet.id, index, item.ext);
+    const name = mediaFileName(id, index, item.ext);
     const got = await downloadOne(assetsDir, name, item.url, 'photo', onNotice);
     return 'entry' in got
       ? { entries: [got.entry] }
@@ -162,7 +166,7 @@ async function downloadItem(
   const kind: MediaEntry['kind'] = item.kind;
 
   if (item.mp4) {
-    const name = mediaFileName(tweet.id, index, 'mp4');
+    const name = mediaFileName(id, index, 'mp4');
     const got = await downloadOne(assetsDir, name, item.mp4.url, kind, onNotice);
     if (!('entry' in got)) {
       return {
@@ -176,15 +180,13 @@ async function downloadItem(
       };
     }
     const entries = [got.entry];
-    const poster = await downloadPoster(item.poster, index, assetsDir, tweet.id, onNotice);
+    const poster = await downloadPoster(item.poster, index, assetsDir, id, onNotice);
     if (poster) entries.push(poster);
     return { entries };
   }
 
   if (item.hls) {
-    const res = await downloadHls(item.hls, assetsDir, (ext) =>
-      mediaFileName(tweet.id, index, ext),
-    );
+    const res = await downloadHls(item.hls, assetsDir, (ext) => mediaFileName(id, index, ext));
     if (!res.ok) {
       const reason = res.reason === 'drm' ? 'hls_drm' : 'hls_failed';
       return { entries: [], skip: skip(tweet, item.hls, reason, `HLS 失败：${res.detail}`) };
@@ -198,7 +200,7 @@ async function downloadItem(
         note: res.ext === 'ts' ? 'MPEG-TS 容器，扩展名按容器保留' : undefined,
       },
     ];
-    const poster = await downloadPoster(item.poster, index, assetsDir, tweet.id);
+    const poster = await downloadPoster(item.poster, index, assetsDir, id);
     if (poster) entries.push(poster);
     return { entries };
   }

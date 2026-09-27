@@ -94,6 +94,7 @@ body.task { padding: 0 0 24px; }
 .btn--primary { background: var(--accent); border-color: var(--accent-dark); color: #3a2a00; font-weight: 600; }
 .btn--primary:hover:not(:disabled) { background: var(--accent-dark); }
 .btn--danger { color: var(--danger); }
+.btn--toggle.is-on { background: var(--accent); border-color: var(--accent-dark); color: #3a2a00; font-weight: 600; }
 
 .badge {
   display: inline-block;

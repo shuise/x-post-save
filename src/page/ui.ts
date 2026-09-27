@@ -1,4 +1,5 @@
 import { humanBytes } from '../shared/paths';
+import type { SiteId } from '../shared/sites';
 import type { ScanPhaseState, TaskState } from '../shared/types';
 
 /**
@@ -22,6 +23,10 @@ export const el = {
   pauseText: must('pause-text'),
   btnReauth: btn('btn-reauth'),
   btnAbort: btn('btn-abort'),
+
+  btnSiteX: btn('btn-site-x'),
+  btnSiteWeibo: btn('btn-site-weibo'),
+  siteHint: must('site-hint'),
 
   dirBadge: must('dir-badge'),
   dirHint: must('dir-hint'),
@@ -162,6 +167,12 @@ export function renderState(state: TaskState, hasData: boolean, canUnlike: boole
   el.btnDownloadPause.disabled = !dlActive;
   el.btnDownloadPause.textContent = state.download === 'running' ? '暂停' : '继续下载';
 
+  // 两个来源的任务互斥：任一阶段在跑就不允许切换（切了会把计数与游标换掉）
+  const siteLocked =
+    scanning || scanPaused || dlActive || state.unlike === 'running';
+  el.btnSiteX.disabled = siteLocked;
+  el.btnSiteWeibo.disabled = siteLocked;
+
   const canUnlikeNow = state.unlike !== 'running' && !dlActive;
   el.btnUnlikeDry.disabled = !canUnlikeNow;
   el.btnUnlike.disabled = !canUnlikeNow || !canUnlike;
@@ -210,6 +221,18 @@ export function setDir(label: string, tone?: 'ok' | 'warn' | 'err'): void {
 
 export function setDirHint(text: string): void {
   el.dirHint.textContent = text;
+}
+
+/* ---------------- 来源切换 ---------------- */
+
+/** 高亮当前来源。按钮的禁用由 renderState 统一管。 */
+export function renderSite(site: SiteId): void {
+  el.btnSiteX.classList.toggle('is-on', site === 'x');
+  el.btnSiteWeibo.classList.toggle('is-on', site === 'weibo');
+}
+
+export function setSiteHint(text: string): void {
+  el.siteHint.textContent = text;
 }
 
 export function setExportHint(text: string): void {
