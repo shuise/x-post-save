@@ -161,6 +161,24 @@ export function posterFileName(tweetId: string, index: number, ext: string): str
   return `${tweetId}_${index + 1}_poster.${ext}`;
 }
 
+/**
+ * X 的附件基名：取 md 文件名（去掉 .md），再删掉所有非字母/数字字符。
+ * 例：「敦煌-莫高窟的壁画.md」→「敦煌莫高窟的壁画」。
+ */
+export function compactMediaBase(mdName: string): string {
+  return mdName.replace(/\.md$/i, '').replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+/** X 的附件名：基名 + 序号，序号直接紧跟文件名。 */
+export function compactMediaFileName(base: string, index: number, ext: string): string {
+  return `${base}${index + 1}.${ext}`;
+}
+
+/** X 的封面名：与视频共用序号，后缀 poster。 */
+export function compactPosterFileName(base: string, index: number, ext: string): string {
+  return `${base}${index + 1}poster.${ext}`;
+}
+
 export function extFromUrl(url: string, fallback = 'jpg'): string {
   try {
     const u = new URL(url);

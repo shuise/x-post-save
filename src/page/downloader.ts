@@ -1,4 +1,11 @@
-import { extFromUrl, mediaFileName, posterFileName } from '../shared/paths';
+import {
+  compactMediaBase,
+  compactMediaFileName,
+  compactPosterFileName,
+  extFromUrl,
+  mediaFileName,
+  posterFileName,
+} from '../shared/paths';
 import { assetId, siteOf } from '../shared/sites';
 import type { SkipEntry, TweetLite } from '../shared/types';
 import { errorMessage, sleep } from '../shared/util';
@@ -40,6 +47,30 @@ export type MediaOutcome = {
 };
 
 type ItemResult = { entries: MediaEntry[]; skip?: SkipEntry };
+
+/**
+ * 附件命名方式。
+ * X 用 md 文件名（去掉特殊符号）+ 序号；微博沿用 `wb_` + 推文 ID + 序号，避免混放撞名。
+ */
+type AssetNaming = { base: string; compact: boolean };
+
+function namingFor(tweet: TweetLite, mdName: string): AssetNaming {
+  const site = siteOf(tweet.site);
+  if (site === 'x') return { base: compactMediaBase(mdName), compact: true };
+  return { base: assetId(site, tweet.id), compact: false };
+}
+
+function mediaNameOf(naming: AssetNaming, index: number, ext: string): string {
+  return naming.compact
+    ? compactMediaFileName(naming.base, index, ext)
+    : mediaFileName(naming.base, index, ext);
+}
+
+function posterNameOf(naming: AssetNaming, index: number, ext: string): string {
+  return naming.compact
+    ? compactPosterFileName(naming.base, index, ext)
+    : posterFileName(naming.base, index, ext);
+}
 
 /** 下载结果：拿到响应，或拿到失败原因。失败原因要一路带到跳过清单里。 */
 type Fetched = { res: Response } | { reason: string };
@@ -147,13 +178,11 @@ async function downloadItem(
   item: TweetLite['media'][number],
   index: number,
   assetsDir: FileSystemDirectoryHandle,
+  naming: AssetNaming,
   onNotice?: (text: string) => void,
 ): Promise<ItemResult> {
-  // 附件名前缀跟着站点走：X 就是推文 ID（与改动前逐字一致），微博加 wb_ 前缀避免混放撞名。
-  const id = assetId(siteOf(tweet.site), tweet.id);
-
   if (item.kind === 'photo') {
-    const name = mediaFileName(id, index, item.ext);
+    const name = mediaNameOf(naming, index, item.ext);
     const got = await downloadOne(assetsDir, name, item.url, 'photo', onNotice);
     return 'entry' in got
       ? { entries: [got.entry] }
@@ -166,7 +195,7 @@ async function downloadItem(
   const kind: MediaEntry['kind'] = item.kind;
 
   if (item.mp4) {
-    const name = mediaFileName(id, index, 'mp4');
+    const name = mediaNameOf(naming, index, 'mp4');
     const got = await downloadOne(assetsDir, name, item.mp4.url, kind, onNotice);
     if (!('entry' in got)) {
       return {
@@ -180,13 +209,13 @@ async function downloadItem(
       };
     }
     const entries = [got.entry];
-    const poster = await downloadPoster(item.poster, index, assetsDir, id, onNotice);
+    const poster = await downloadPoster(item.poster, index, assetsDir, naming, onNotice);
     if (poster) entries.push(poster);
     return { entries };
   }
 
   if (item.hls) {
-    const res = await downloadHls(item.hls, assetsDir, (ext) => mediaFileName(id, index, ext));
+    const res = await downloadHls(item.hls, assetsDir, (ext) => mediaNameOf(naming, index, ext));
     if (!res.ok) {
       const reason = res.reason === 'drm' ? 'hls_drm' : 'hls_failed';
       return { entries: [], skip: skip(tweet, item.hls, reason, `HLS 失败：${res.detail}`) };
@@ -200,7 +229,7 @@ async function downloadItem(
         note: res.ext === 'ts' ? 'MPEG-TS 容器，扩展名按容器保留' : undefined,
       },
     ];
-    const poster = await downloadPoster(item.poster, index, assetsDir, id);
+    const poster = await downloadPoster(item.poster, index, assetsDir, naming);
     if (poster) entries.push(poster);
     return { entries };
   }
@@ -216,11 +245,11 @@ async function downloadPoster(
   poster: string | undefined,
   index: number,
   assetsDir: FileSystemDirectoryHandle,
-  tweetId: string,
+  naming: AssetNaming,
   onNotice?: (text: string) => void,
 ): Promise<MediaEntry | null> {
   if (!poster) return null;
-  const name = posterFileName(tweetId, index, extFromUrl(poster));
+  const name = posterNameOf(naming, index, extFromUrl(poster));
   const got = await downloadOne(assetsDir, name, poster, 'poster', onNotice);
   return 'entry' in got ? got.entry : null;
 }
@@ -260,7 +289,8 @@ async function pooled<T, R>(
 }
 
 /**
- * 下载一条推文的全部媒体到共用的 assetsDir 下（文件名带推文 ID 前缀）。
+ * 下载一条推文的全部媒体到共用的 assetsDir 下。
+ * X 的附件名取自 md 文件名（去特殊符号）+ 序号；微博仍带推文 ID 前缀。
  * 单条媒体失败不抛异常，进 skipped，由调用方决定这条推文的最终状态。
  *
  * 并发按最重的媒体项决定：只要这条推文带视频就全程串行，纯图片推文才允许 3 路并发。
@@ -268,17 +298,19 @@ async function pooled<T, R>(
 export async function downloadTweetMedia(
   tweet: TweetLite,
   assetsDir: FileSystemDirectoryHandle,
+  mdName: string,
   onProgress?: (file: string, bytes: number) => void,
   onNotice?: (text: string) => void,
 ): Promise<MediaOutcome> {
   const outcome: MediaOutcome = { entries: [], skipped: [], bytes: 0 };
   if (tweet.media.length === 0) return outcome;
 
+  const naming = namingFor(tweet, mdName);
   const hasVideo = tweet.media.some((m) => m.kind !== 'photo');
   const limit = hasVideo ? VIDEO_CONCURRENCY : PHOTO_CONCURRENCY;
 
   const results = await pooled(tweet.media, limit, (item, index) =>
-    downloadItem(tweet, item, index, assetsDir, onNotice),
+    downloadItem(tweet, item, index, assetsDir, naming, onNotice),
   );
 
   for (const r of results) {

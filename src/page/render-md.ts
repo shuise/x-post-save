@@ -7,8 +7,7 @@ import type { MediaEntry } from './downloader';
 /**
  * md 的生成规则。
  * 文件名取自推文正文第一段话，见 paths.ts 的 mdBaseName；
- * 附件名只用推文 ID + 序号 + 扩展名，避免 emoji、'/'、超长路径，
- * 以及 macOS 上 NFD/NFC 与 ':' 在 Finder 里的显示问题。
+ * X 的附件名取 md 文件名（去特殊符号）+ 序号，微博仍用推文 ID + 序号。
  */
 
 /** YAML 双引号字符串：转义反斜杠、引号和控制字符。 */
@@ -25,10 +24,18 @@ function unsigned(value: string): string {
   return /^[\w.+-]+$/.test(value) ? value : yq(value);
 }
 
-/** 封面与视频共享同一个序号（`2.mp4` ↔ `2_poster.jpg`），按前缀精确匹配。 */
+/**
+ * 封面与视频共享同一个序号。
+ * 微博：`2.mp4` ↔ `2_poster.jpg`；X：`名字2.mp4` ↔ `名字2poster.jpg`。
+ * 两种都用前缀精确匹配，避免 `2` 误配 `21` 的封面。
+ */
 function posterFor(entries: MediaEntry[], videoFile: string): MediaEntry | undefined {
   const base = videoFile.replace(/\.[^.]+$/, '');
-  return entries.find((e) => e.kind === 'poster' && e.file.startsWith(`${base}_poster.`));
+  return entries.find(
+    (e) =>
+      e.kind === 'poster' &&
+      (e.file.startsWith(`${base}_poster.`) || e.file.startsWith(`${base}poster.`)),
+  );
 }
 
 export function renderIndexMd(

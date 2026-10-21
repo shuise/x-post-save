@@ -443,6 +443,7 @@ async function processTweet(tweet: TweetLite, batchRunId: string): Promise<void>
     outcome = await downloadTweetMedia(
       tweet,
       assets,
+      mdName,
       (file) => {
         ui.log(`  · assets/${file}`);
       },
