@@ -72,6 +72,12 @@ async function main() {
     }),
     build({
       ...shared,
+      entryPoints: [path.join(ROOT, 'src/readalong/index.ts')],
+      outfile: path.join(OUT, 'readalong.js'),
+      format: 'iife',
+    }),
+    build({
+      ...shared,
       entryPoints: [path.join(ROOT, 'src/background/service-worker.ts')],
       outfile: path.join(OUT, 'background.js'),
       format: 'esm',

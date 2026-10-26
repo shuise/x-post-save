@@ -35,7 +35,9 @@
     "https://*.weibocdn.com/*",
     "https://video.weibo.com/*",
     "https://note-card-mauve.vercel.app/*",
-    "https://pinyin-annotator.tjsky.net/*"
+    "https://pinyin-annotator.tjsky.net/*",
+    "https://www.newyorker.com/*",
+    "https://embed-audio.cnevids.com/*"
   ],
   "content_scripts": [
     {
@@ -73,6 +75,13 @@
       ],
       "js": ["inject-text.js"],
       "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://www.newyorker.com/*"],
+      "js": ["readalong.js"],
+      "run_at": "document_start",
+      "world": "ISOLATED",
       "all_frames": false
     }
   ]

@@ -1,5 +1,12 @@
 # Features
 
+## 10.26 article with audio
+
+例子： https://www.newyorker.com/magazine/2025/06/23/any-human-heart-fiction-yiyun-li
+ 
+这个网页有收费版本，需要购买才能查看完整内容。但在第一次加载时可以显示完整内容，并且有音频，请你在这个网站的 popup 中提供一个生成按钮「跟读」，点击后生成一个阅读模式，音频固定在最下方，提供播放速度切换，原文高亮跟随朗读速度。
+
+
 ## 9.27 weibo 下载
 https://weibo.com/u/page/like/1652775697
 

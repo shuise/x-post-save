@@ -6,6 +6,7 @@ import {
   PINYIN_TEXT_KEY,
 } from '../shared/paths';
 import { KIND, MSG_OPEN_TASK, isRuntimeMsg, type RuntimeMsg } from '../shared/protocol';
+import { RA_KIND, isAllowedFetchUrl, isRaFetchText, type RaFetchTextResult } from '../readalong/protocol';
 import { nowIso } from '../shared/util';
 
 /**
@@ -167,11 +168,32 @@ async function handleContentMessage(msg: RuntimeMsg): Promise<{ ok: true }> {
   return { ok: true };
 }
 
+/**
+ * 跟读：代取 CNE 的音频嵌入脚本。
+ *
+ * 内容脚本的 fetch 受页面同源策略限制，而该接口不返回 CORS 头，
+ * 所以由这里代取 —— service worker 是扩展身份，带 host 权限可跨域。
+ * 只放行白名单域名，别把它变成「取任意 URL」的开放代理。
+ */
+async function fetchReadAlongScript(message: unknown): Promise<RaFetchTextResult> {
+  if (!isRaFetchText(message)) return { ok: false, error: '消息格式不对' };
+  if (!isAllowedFetchUrl(message.url)) return { ok: false, error: '不允许的地址' };
+
+  try {
+    const res = await fetch(message.url, { credentials: 'omit' });
+    if (!res.ok) return { ok: false, error: `音频脚本返回 ${res.status}` };
+    return { ok: true, text: await res.text() };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 async function handleMessage(message: unknown): Promise<unknown> {
   if (typeof message !== 'object' || message === null) return { ok: false };
 
   const kind = (message as { kind?: unknown }).kind;
   if (kind === MSG_OPEN_TASK) return openTaskWindow();
+  if (kind === RA_KIND.FETCH_TEXT) return fetchReadAlongScript(message);
 
   if (isRuntimeMsg(message)) return handleContentMessage(message);
 

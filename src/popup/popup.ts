@@ -2,6 +2,7 @@ import { tweets as tweetsStore } from '../shared/db';
 import { humanBytes } from '../shared/paths';
 import { MSG_OPEN_TASK } from '../shared/protocol';
 import { allRecords, unlikeCandidates } from '../page/ledger';
+import { RA_KIND } from '../readalong/protocol';
 
 /**
  * popup 只做「看一眼状态 + 打开任务窗」，所有长任务都在独立窗口里跑。
@@ -64,5 +65,36 @@ document.getElementById('btn-open')?.addEventListener('click', () => {
     .catch(() => undefined)
     .finally(() => window.close());
 });
+
+/* ---------------- 跟读 ---------------- */
+
+/** 只有 New Yorker 文章页才有朗读音频，所以按钮只在那种页面上露出来。 */
+function isReadAlongPage(url: string | undefined): boolean {
+  return typeof url === 'string' && url.startsWith('https://www.newyorker.com/');
+}
+
+async function setupReadAlong(): Promise<void> {
+  const btn = document.getElementById('btn-readalong');
+  if (!(btn instanceof HTMLButtonElement)) return;
+
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.id || !isReadAlongPage(tab.url)) return;
+    btn.hidden = false;
+    btn.addEventListener('click', () => {
+      // 关掉 popup，把画面让给页面里的阅读模式
+      const tabId = tab.id;
+      if (tabId === undefined) return;
+      void chrome.tabs
+        .sendMessage(tabId, { kind: RA_KIND.TOGGLE })
+        .catch(() => undefined)
+        .finally(() => window.close());
+    });
+  } catch {
+    /* 拿不到当前标签就不显示按钮，不打扰主流程 */
+  }
+}
+
+void setupReadAlong();
 
 void render();
