@@ -87,10 +87,10 @@ export function renderIndexMd(
       '> [!warning] 正文可能被截断',
       site === 'weibo'
         ? '> 这条微博是长文（`isLongText`）但没有拿到 `longTextContent`，完整正文可能更长。'
-        : '> 这条推文的 `full_text` 以省略号结尾且没有 `note_tweet`，完整正文可能更长。',
+        : '> 这条推文的 `full_text` 被折叠（页面上的「显示更多」），完整正文可能更长。',
       site === 'weibo'
         ? '> 本工具不为它单独拉取长文接口。'
-        : '> 为避免额外消耗 X 的阅读额度，本工具不会为此单独拉取 TweetDetail。',
+        : '> 扫描时没能点开这条的「显示更多」（多半已滚出视口），正文可能不完整。',
       '',
     );
   }

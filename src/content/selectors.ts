@@ -13,6 +13,10 @@ export const SEL = {
   like: 'button[data-testid="like"]',
   /** 推文内部的时间元素，用它来区分外层推文与引用推文的卡片链接 */
   time: 'time',
+  /** 正文容器 */
+  text: '[data-testid="tweetText"]',
+  /** 长推被折叠时正文末尾的「显示更多 / Show more」 */
+  showMore: '[data-testid="tweet-text-show-more-link"]',
   /** 虚拟滚动的单元格 */
   cell: '[data-testid="cellInnerDiv"]',
   /** 主时间线容器，用于把错误横幅的搜索范围限制在时间线内 */

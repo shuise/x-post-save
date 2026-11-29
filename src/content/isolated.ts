@@ -12,6 +12,7 @@ import { isTerminated, parseLikesInstructions } from '../shared/tweet-parse';
 import type { LikesPayload, TweetLite } from '../shared/types';
 import { errorMessage, nowIso, randomBetween, randomDelay, sleep } from '../shared/util';
 import { ERROR_BANNER_TEXTS, LIKES_PATH, SEL } from './selectors';
+import { expandTruncatedTweets } from './x-expand';
 
 /**
  * ISOLATED world 内容脚本。受信任的一侧：解析 GraphQL、驱动滚动、DOM 点击取消赞、
@@ -281,13 +282,40 @@ function handleLikesPayload(payload: {
     });
   }
 
+  const fresh: TweetLite[] = [];
   for (const tweet of outcome.tweets) {
     if (scan.seen.has(tweet.id)) continue;
     scan.seen.add(tweet.id);
-    scan.pending.push(tweet);
+    fresh.push(tweet);
   }
+  if (fresh.length > 0) enqueueTweets(fresh, scan.runId);
 
   flushBatch();
+}
+
+/**
+ * 入库前的补全队列。
+ *
+ * 列表接口给的正文可能是折叠版（页面上要点「显示更多」），所以先串行展开、
+ * 回填全文，再放进待发批次 —— 协议里没有「更新正文」的消息，只能入队前补。
+ * 串行是为了避免一批推文同时点按钮把页面滚乱。
+ */
+let expandChain: Promise<void> = Promise.resolve();
+
+function enqueueTweets(tweets: TweetLite[], runId: string): void {
+  expandChain = expandChain
+    .then(async () => {
+      await expandTruncatedTweets(tweets);
+    })
+    .catch((err) => {
+      console.warn('[小蜜蜂] 展开「显示更多」失败（已忽略）', err);
+    })
+    .then(() => {
+      // 扫描已经换代 / 停止时丢弃这批，别污染下一次扫描
+      if (!scan.active || scan.runId !== runId) return;
+      scan.pending.push(...tweets);
+      flushBatch();
+    });
 }
 
 function handleUnfavoriteResult(payload: {
@@ -559,6 +587,13 @@ async function runScan(runId: string): Promise<void> {
     // 否则新扫描会被旧扫描的 finally 直接关掉。
     if (scan.generation !== generation) return;
 
+    // 等最后一批「显示更多」展开完，再收尾；否则最后几条会带着截断正文入库。
+    // 收尾期间仍可能有响应进来追加队列，所以等到队列不再增长为止。
+    for (let round = 0; round < 20; round += 1) {
+      const pending = expandChain;
+      await pending;
+      if (pending === expandChain) break;
+    }
     flushBatch(true);
     scan.active = false;
     setTap(true, ['likes']);

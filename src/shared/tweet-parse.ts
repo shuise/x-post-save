@@ -197,7 +197,10 @@ function buildTweet(
   const isLongForm = typeof noteText === 'string' && noteText.length > 0;
   const fullText = typeof legacy.full_text === 'string' ? legacy.full_text : '';
   const text = isLongForm ? (noteText as string) : fullText;
-  const maybeTruncated = !isLongForm && /…$/.test(fullText.trimEnd());
+  // legacy.truncated 是 X 自己标的「这条在列表里被折叠」，
+  // 有些版本折叠后不打省略号，只看 … 会漏。
+  const maybeTruncated =
+    !isLongForm && (legacy.truncated === true || /…$/.test(fullText.trimEnd()));
 
   const rtResult = unwrapInner(legacy.retweeted_status_result?.result);
   const isRetweet = Boolean(rtResult) || /^RT @/.test(fullText);

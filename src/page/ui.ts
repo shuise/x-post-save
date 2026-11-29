@@ -37,6 +37,7 @@ export const el = {
   btnScanStop: btn('btn-scan-stop'),
   scanCount: must('scan-count'),
   scanFresh: must('scan-fresh'),
+  stepScan: must('step-scan'),
 
   btnDownload: btn('btn-download'),
   btnDownloadPause: btn('btn-download-pause'),
@@ -44,6 +45,7 @@ export const el = {
   dlDone: must('dl-done'),
   dlSkipped: must('dl-skipped'),
   dlFailed: must('dl-failed'),
+  stepDownload: must('step-download'),
 
   btnUnlikeDry: btn('btn-unlike-dry'),
   btnUnlike: btn('btn-unlike'),
@@ -51,9 +53,11 @@ export const el = {
   unlikePending: must('unlike-pending'),
   unlikeDone: must('unlike-done'),
   unlikeUnknown: must('unlike-unknown'),
+  stepUnlike: must('step-unlike'),
 
   btnExport: btn('btn-export'),
   exportHint: must('export-hint'),
+  stepReport: must('step-report'),
 
   log: must('log'),
   toastHost: must('toast-host'),
@@ -156,14 +160,28 @@ export function renderState(state: TaskState, hasData: boolean, canUnlike: boole
 
   const scanning = state.scan === 'scanning';
   const scanPaused = state.scan === 'paused';
-
-  el.btnScan.disabled = scanning || scanPaused;
-  el.btnScanPause.disabled = !scanning && !scanPaused;
-  el.btnScanPause.textContent = scanPaused ? '继续' : '暂停';
-  el.btnScanStop.disabled = !scanning && !scanPaused;
+  const scanBusy = scanning || scanPaused;
+  /** 扫描结束（自然完成或被用户停止），或本次没有扫描但已有历史数据。 */
+  const scanSettled = state.scan === 'caught_up' || state.scan === 'stopped';
+  const scanDone = !scanBusy && (scanSettled || hasData);
 
   const dlActive = state.download === 'running' || state.download === 'paused';
-  el.btnDownload.disabled = dlActive || !hasData;
+  /** 下载结束，或本次没跑过但账本里已有成功记录（说明上一轮已下过）。 */
+  const dlDone = state.download === 'finished' || (state.download === 'idle' && canUnlike);
+  const unlikeDone = state.unlike === 'finished' || !canUnlike;
+
+  // 步骤按顺序点亮：上一步结束后，下一步才从「等待」变为「当前」。
+  paintStep(el.stepScan, scanDone ? 'done' : 'active');
+  paintStep(el.stepDownload, !scanDone ? 'locked' : dlDone ? 'done' : 'active');
+  paintStep(el.stepUnlike, !dlDone ? 'locked' : unlikeDone ? 'done' : 'active');
+  paintStep(el.stepReport, dlDone ? 'active' : 'locked');
+
+  el.btnScan.disabled = scanBusy;
+  el.btnScanPause.disabled = !scanBusy;
+  el.btnScanPause.textContent = scanPaused ? '继续' : '暂停';
+  el.btnScanStop.disabled = !scanBusy;
+
+  el.btnDownload.disabled = dlActive || !scanDone;
   el.btnDownloadPause.disabled = !dlActive;
   el.btnDownloadPause.textContent = state.download === 'running' ? '暂停' : '继续下载';
 
@@ -174,9 +192,18 @@ export function renderState(state: TaskState, hasData: boolean, canUnlike: boole
   el.btnSiteWeibo.disabled = siteLocked;
 
   const canUnlikeNow = state.unlike !== 'running' && !dlActive;
-  el.btnUnlikeDry.disabled = !canUnlikeNow;
-  el.btnUnlike.disabled = !canUnlikeNow || !canUnlike;
+  el.btnUnlikeDry.disabled = !canUnlikeNow || !dlDone;
+  el.btnUnlike.disabled = !canUnlikeNow || !canUnlike || !dlDone;
   el.btnUnlikeStop.disabled = state.unlike !== 'running';
+  el.btnExport.disabled = !dlDone;
+}
+
+type StepStatus = 'locked' | 'active' | 'done';
+
+function paintStep(node: HTMLElement, status: StepStatus): void {
+  node.classList.toggle('is-locked', status === 'locked');
+  node.classList.toggle('is-active', status === 'active');
+  node.classList.toggle('is-done', status === 'done');
 }
 
 export function showPause(text: string): void {

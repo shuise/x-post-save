@@ -152,7 +152,7 @@ export const EXPAND_BUTTON_SELECTORS = [
 const LOOSE_LABEL_MAX_CHARS = 12;
 
 /** 兜底的文案判据。只认「整段等于其中一项」的短文本，避免误点正文里出现「全文」二字的正文块。 */
-export const EXPAND_TEXTS = ['展开全文', '全文', '展开', '阅读全文', '查看更多'] as const;
+export const EXPAND_TEXTS = ['展开全文', '全文', '展开', '阅读全文', '查看更多', '显示更多'] as const;
 
 /**
  * 卡片内「展开全文」按钮。微博的长文在列表里只给截断文本 + 一个展开控件，

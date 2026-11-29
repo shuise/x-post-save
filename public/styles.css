@@ -76,6 +76,32 @@ body.task { padding: 0 0 24px; }
 .section__row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .section__row + .section__row { margin-top: 8px; }
 
+/* 分步流程：上一步结束后，下一步才从「等待」变成「当前」 */
+.section.is-locked { opacity: 0.5; }
+.section.is-locked h2::after {
+  content: ' · 等待上一步';
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-dim);
+}
+.section.is-active {
+  border-color: #f0dcae;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.section.is-active h2::after {
+  content: ' · 当前';
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent-dark);
+}
+.section.is-done { background: #fbfcfb; }
+.section.is-done h2::after {
+  content: ' · 已完成';
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ok);
+}
+
 .kv { color: var(--text-dim); }
 .kv strong { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 
