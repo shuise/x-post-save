@@ -72,6 +72,8 @@ export type LedgerRecord = {
   state: LedgerState;
   /** 根目录下的 md 文件名，含 `.md`。断点续传靠它判断落盘了没有。 */
   mdName?: string;
+  /** 写盘时正文的长度。再次扫到更长的正文时据此判断要不要重写 md。 */
+  textLength?: number;
   mediaCount: number;
   bytes: number;
   attempts: number;

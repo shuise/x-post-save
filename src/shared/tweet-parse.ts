@@ -193,10 +193,10 @@ function buildTweet(
   const parsedDate = parseTwitterDate(createdAtRaw);
   const createdAt = (parsedDate ?? new Date(0)).toISOString();
 
-  const noteText = tweet?.note_tweet?.result?.text;
-  const isLongForm = typeof noteText === 'string' && noteText.length > 0;
+  const noteText = noteTweetText(tweet);
+  const isLongForm = noteText.length > 0;
   const fullText = typeof legacy.full_text === 'string' ? legacy.full_text : '';
-  const text = isLongForm ? (noteText as string) : fullText;
+  const text = isLongForm ? noteText : fullText;
   // legacy.truncated 是 X 自己标的「这条在列表里被折叠」，
   // 有些版本折叠后不打省略号，只看 … 会漏。
   const maybeTruncated =
@@ -246,6 +246,25 @@ function buildTweet(
   };
 }
 
+/**
+ * 长推全文。
+ *
+ * 关键：GraphQL 里的字段是 `note_tweet.note_tweet_results.result.text`，
+ * 不是 `note_tweet.result.text`（后者是早期/嵌入接口的形状）。
+ * 只认旧形状时，长推永远退回被截断的 legacy.full_text —— 表现就是
+ * 「下载的正文少了后半截」。
+ */
+function noteTweetText(tweet: Json): string {
+  const candidates = [
+    tweet?.note_tweet?.note_tweet_results?.result?.text,
+    tweet?.note_tweet?.result?.text,
+  ];
+  for (const value of candidates) {
+    if (typeof value === 'string' && value.trim().length > 0) return value;
+  }
+  return '';
+}
+
 function extractAuthor(tweet: Json): TweetAuthor {
   const r = tweet?.core?.user_results?.result ?? {};
   const core = r.core ?? {};
@@ -278,7 +297,8 @@ function extractQuoted(quotedResult: Json): TweetLite['quoted'] | undefined {
   const tweetId = String(quotedResult.rest_id ?? qLegacy?.id_str ?? '');
   if (!tweetId) return undefined;
   const author = extractAuthor(quotedResult);
-  const text = typeof qLegacy?.full_text === 'string' ? qLegacy.full_text : '';
+  const qNote = noteTweetText(quotedResult);
+  const text = qNote || (typeof qLegacy?.full_text === 'string' ? qLegacy.full_text : '');
   return { tweetId, handle: author.handle, text };
 }
 

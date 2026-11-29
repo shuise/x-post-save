@@ -204,6 +204,16 @@ export async function writeText(
   return data.byteLength;
 }
 
+/** 读文本文件；不存在或不可读时返回 null（调用方据此决定要不要重做）。 */
+export async function readText(dir: FileSystemDirectoryHandle, name: string): Promise<string | null> {
+  try {
+    const handle = await dir.getFileHandle(name);
+    return await (await handle.getFile()).text();
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 流式写入 HTTP 响应。不把整个响应读成 Blob，长视频才不会爆内存。
  * 返回写入的字节数。

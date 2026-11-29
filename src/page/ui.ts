@@ -57,6 +57,7 @@ export const el = {
 
   btnExport: btn('btn-export'),
   exportHint: must('export-hint'),
+  btnPurge: btn('btn-purge'),
   stepReport: must('step-report'),
 
   log: must('log'),

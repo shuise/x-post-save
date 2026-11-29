@@ -1,4 +1,4 @@
-import { inbox, kv, tweets as tweetsStore } from '../shared/db';
+import { dbClear, inbox, kv, STORE, tweets as tweetsStore } from '../shared/db';
 import {
   KIND,
   isRuntimeMsg,
@@ -391,6 +391,26 @@ async function maybeProbe(binding: fsx.Binding): Promise<boolean> {
   }
 }
 
+/**
+ * 已落盘的 md 里是否已经有这次扫到的正文结尾。
+ * 升级前的老账本没有 textLength，只能读文件比对；
+ * 比对不上就说明当时写的是截断版，应该重写。
+ */
+async function mdOutdated(
+  binding: fsx.Binding,
+  mdName: string,
+  text: string,
+): Promise<boolean> {
+  const body = text.trim();
+  if (body.length < 80) return false;
+
+  const md = await fsx.readText(binding.root, mdName);
+  if (md === null) return true;
+
+  const tail = body.replace(/\s+/g, ' ').slice(-40);
+  return !md.replace(/\s+/g, ' ').includes(tail);
+}
+
 async function processTweet(tweet: TweetLite, batchRunId: string): Promise<void> {
   const binding = fsx.currentBinding();
   if (!binding) {
@@ -413,9 +433,20 @@ async function processTweet(tweet: TweetLite, batchRunId: string): Promise<void>
 
     if (prev.state === 'done') {
       const mdName = prev.mdName ?? mdFileName(tweet, mdNames);
-      if (await fsx.hasFile(binding.root, mdName)) return;
-      // 落盘才算数：md 被人手工删掉了就重做
-      ui.log(`${mdName} 已不存在，重做 ${tweet.id}`, 'warn');
+
+      // 已经写过：正文没变就跳过；这次扫到更完整的正文（比如点了「显示更多」）就重写一次。
+      if (await fsx.hasFile(binding.root, mdName)) {
+        const grew =
+          prev.textLength !== undefined
+            ? tweet.text.length > prev.textLength + 20
+            : await mdOutdated(binding, mdName, tweet.text);
+        if (!grew) return;
+        ui.log(`${mdName} 正文比上次更完整，重写一次`, 'warn');
+      } else {
+        // 落盘才算数：md 被人手工删掉了就重做
+        ui.log(`${mdName} 已不存在，重做 ${tweet.id}`, 'warn');
+      }
+
       mdNames.delete(mdName);
       await resetForRetry(prev);
       transition('done', 'pending', prev.bytes, 0);
@@ -474,6 +505,7 @@ async function processTweet(tweet: TweetLite, batchRunId: string): Promise<void>
   await recordDownload(key, batchRunId, {
     state: nextState,
     mdName,
+    textLength: tweet.text.length,
     mediaCount,
     bytes: outcome.bytes,
     lastError:
@@ -1068,6 +1100,67 @@ function bindButtons(): void {
   ui.el.btnUnlikeStop.addEventListener('click', stopUnlike);
 
   ui.el.btnExport.addEventListener('click', () => void exportReports());
+  ui.el.btnPurge.addEventListener('click', () => void purgeHistory());
+}
+
+/**
+ * 删除全部历史记录：账本、待处理队列、已捕获推文、两站的队列游标。
+ * 不动输出目录授权，也不删磁盘上已下载的 md 与附件 —— 那是成果，不是记录。
+ */
+async function purgeHistory(): Promise<void> {
+  if (isBusy()) {
+    ui.log('有任务在跑，先结束扫描/下载后再删除历史记录', 'warn');
+    ui.toast('有任务在跑，先结束再删除', 'warn');
+    return;
+  }
+
+  const confirmed = window.confirm(
+    '删除所有历史记录？\n\n会清空账本、待处理队列和已捕获推文，之后重新扫描会把所有内容当成新内容。\n磁盘上已下载的文件不会删除。',
+  );
+  if (!confirmed) return;
+
+  ui.el.btnPurge.disabled = true;
+  try {
+    await dbClear(STORE.LEDGER);
+    await dbClear(STORE.INBOX);
+    await dbClear(STORE.TWEETS);
+    await kv.setLastConsumedSeq(0, 'x');
+    await kv.setLastConsumedSeq(0, 'weibo');
+
+    // 内存里的计数一起归零，否则界面还挂着上一轮的账
+    capturedIds.clear();
+    knownIds.clear();
+    skipList.length = 0;
+    unparsed.length = 0;
+    mdNames.clear();
+    assetsCache = null;
+    freshCount = 0;
+    rawResponses = 0;
+    scanSeen = 0;
+    scanFresh = 0;
+    unlikeCounters.eligible = 0;
+    unlikeCounters.pending = 0;
+    unlikeCounters.done = 0;
+    unlikeCounters.unknown = 0;
+    cursor = 0;
+    state.scan = 'idle';
+    state.download = 'idle';
+    state.unlike = 'idle';
+    state.blockedReason = undefined;
+    ui.hidePause();
+
+    await loadCounters();
+    renderScanUi();
+    ui.renderUnlike(unlikeCounters);
+    render();
+    ui.log('已删除全部历史记录（磁盘上的 md 与附件保留）', 'ok');
+    ui.toast('历史记录已清空', 'ok');
+  } catch (err) {
+    ui.log(`删除历史记录失败：${errorMessage(err)}`, 'err');
+    ui.toast(`删除失败：${errorMessage(err)}`, 'err');
+  } finally {
+    ui.el.btnPurge.disabled = false;
+  }
 }
 
 async function init(): Promise<void> {

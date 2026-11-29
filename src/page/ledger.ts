@@ -51,6 +51,8 @@ export type DownloadPatch = {
   mediaCount: number;
   bytes: number;
   lastError?: string;
+  /** 本次写进 md 的正文长度 */
+  textLength?: number;
 };
 
 export async function recordDownload(
@@ -69,6 +71,7 @@ export async function recordDownload(
     lastError: patch.lastError,
     updatedAt: nowIso(),
     ...(patch.mdName !== undefined ? { mdName: patch.mdName } : {}),
+    ...(patch.textLength !== undefined ? { textLength: patch.textLength } : {}),
   };
   await store.put(next);
   return next;
